@@ -1,0 +1,7 @@
+{
+  "name": "ocelot-stack",
+  "owner": { "name": "Ocelot-Pale" },
+  "plugins": [
+    { "name": "review-gate", "source": "./plugins/review-gate" }
+  ]
+}
