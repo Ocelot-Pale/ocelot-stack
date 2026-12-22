@@ -4,7 +4,7 @@ Claude Code mods.
 
 ## review-gate
 
-Stops each new `git commit` and `gh pr ready` once, so Claude reviews the change against the rules in `plugins/review-gate/hooks/commit_rules.ts` and `plugins/review-gate/hooks/pull_request_rules.ts` before it goes through.
+Stops each new `git commit` and each pull request opened or marked ready (`gh pr ready`, `gh pr create` without `--draft`, and the same through `gh api`) once, so Claude reviews the change against the rules in `plugins/review-gate/hooks/commit_rules.ts` and `plugins/review-gate/hooks/pull_request_rules.ts` before it goes through.
 
 ## Install
 

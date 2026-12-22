@@ -18,6 +18,9 @@ Repository standards:
   (b) the same utility already exists elsewhere in the repository: merge both into one
       standard abstraction and move the other callers to it;
   (c) neither: write it as a standard abstraction, not a one-off.
+- Stay within the imports the repository allows (its AGENTS.md or CLAUDE.md files): put the
+  shared abstraction where every caller may import it. Where no such place exists, keep
+  the copies separate: never break an import rule or create a new shared package to merge them.
 - Examples: an id becomes an id type with deterministic rules for how it is produced,
   and every other id derives from it; the same goes for a webpage fetcher,
   a timestamp generator, and so on.
