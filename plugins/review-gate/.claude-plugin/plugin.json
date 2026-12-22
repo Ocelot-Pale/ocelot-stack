@@ -1,5 +1,5 @@
 {
   "name": "review-gate",
-  "version": "0.1.0",
-  "description": "Stops each new git commit and gh pr ready once so Claude reviews the change against the house rules first."
+  "version": "0.2.0",
+  "description": "Stops each new git commit and each pull request opened or marked ready once so Claude reviews the change against the house rules first."
 }

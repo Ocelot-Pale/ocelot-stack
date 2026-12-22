@@ -9,6 +9,15 @@ const GIT_REPOSITORY_OPTION = /\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/
 const LEADING_CD = /^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*(?:&&|;)/
 const COMMIT_ALL_OPTION = /\scommit\b.*\s(?:--all\b|-[a-zA-Z]*a[a-zA-Z]*\b)/
 const GH_PR_READY = /\bgh\s+pr\s+ready\b(?![^;&|]*--undo)/
+const GH_PR_CREATE = /\bgh\s+pr\s+(?:create|new)\b([^;&|\n]*)/
+const DRAFT_OPTION = /\s(?:--draft(?:=true)?|-[dfw]*d[dfw]*)(?=\s|$)/
+const GH_API_CALL = /\bgh\s+api\b([^;&|\n]*)/
+const READY_FOR_REVIEW_ENDPOINT = /\s(\S*\/pulls\/[^\s\/]+\/(?:ccr\/)?ready_for_review)(?=\s|$)/
+const PULL_REQUEST_CREATION_ENDPOINT = /\s(\/?repos\/[^\s\/]+\/[^\s\/]+\/pulls)(?=\s|$)/
+const REQUEST_BODY_OPTION = /\s(?:-[fF]|--field|--raw-field|--input)/
+const READ_METHOD_OPTION = /\s(?:-X|--method)[\s=]?GET\b/i
+const DRAFT_FIELD = /\bdraft=true\b/
+const READY_FOR_REVIEW_MUTATION = /\bgh\s+api\s+graphql\b[\s\S]*\bmarkPullRequestReadyForReview\b/
 
 const reviewed_fingerprints = new Set<string>()
 
@@ -37,8 +46,32 @@ const compute_commit_fingerprint = async ($: EngineInterface, command: string) =
   return `${staged_fingerprint}:${await compute_sha256_hex(unstaged_diff.stdout)}`
 }
 
-const compute_pull_request_fingerprint = ($: EngineInterface, command: string) =>
-  compute_repository_fingerprint($, command.match(LEADING_CD)?.[1], 'rev-parse HEAD')
+const simplify_shell_quoting = (command: string) =>
+  command
+    .replace(/\\\n/g, ' ')
+    .replace(/"((?:[^"\\]|\\[\s\S])*)"|'([^']*)'/g, (_, double_quoted_text?: string, single_quoted_text?: string) => {
+      const quoted_text = double_quoted_text ?? single_quoted_text ?? ''
+      return /^[^\s;&|]+$/.test(quoted_text) ? quoted_text : '""'
+    })
+
+const find_ready_pull_request_endpoint = (command: string) => {
+  if (READY_FOR_REVIEW_MUTATION.test(command)) return 'graphql'
+  const api_arguments = simplify_shell_quoting(command).match(GH_API_CALL)?.[1]
+  if (api_arguments === undefined) return undefined
+  const ready_for_review_endpoint = api_arguments.match(READY_FOR_REVIEW_ENDPOINT)?.[1]
+  if (ready_for_review_endpoint !== undefined) return ready_for_review_endpoint
+  const creates_ready_pull_request =
+    REQUEST_BODY_OPTION.test(api_arguments) && !READ_METHOD_OPTION.test(api_arguments) && !DRAFT_FIELD.test(api_arguments)
+  return creates_ready_pull_request ? api_arguments.match(PULL_REQUEST_CREATION_ENDPOINT)?.[1] : undefined
+}
+
+const opens_ready_pull_request = (command: string) => {
+  const create_arguments = simplify_shell_quoting(command).match(GH_PR_CREATE)?.[1]
+  return create_arguments !== undefined && !DRAFT_OPTION.test(create_arguments)
+}
+
+const compute_pull_request_fingerprint = async ($: EngineInterface, command: string, ready_pull_request_endpoint: string | undefined) =>
+  (await compute_repository_fingerprint($, command.match(LEADING_CD)?.[1], 'rev-parse HEAD')) ?? ready_pull_request_endpoint
 
 const STAGE_SEPARATELY = `review-gate: run the staging command on its own first, then review the staged diff (git diff --cached) and run git commit alone.`
 
@@ -46,7 +79,7 @@ const REVIEW_COMMIT_FIRST = `review-gate: before this commit, review the staged 
 
 ${COMMIT_RULES}`
 
-const REVIEW_PULL_REQUEST_FIRST = `review-gate: before marking this pull request ready, review the whole branch against its base (gh pr view --json baseRefName, then git diff origin/<base>...HEAD) and the code around it, against the rules below. Fix what breaks them, commit and push the fixes, then run gh pr ready again.
+const REVIEW_PULL_REQUEST_FIRST = `review-gate: before this pull request is ready for review, review the whole branch against its base (git diff origin/<base>...HEAD) and the code around it, against the rules below. Fix what breaks them, commit and push the fixes, then run the same command again.
 
 ${PULL_REQUEST_RULES}`
 
@@ -58,8 +91,9 @@ const gate_on_first_attempt = (review_fingerprint: string | undefined) => {
 
 export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    if (GH_PR_READY.test(e.command)) {
-      const pull_request_fingerprint = await compute_pull_request_fingerprint($, e.command)
+    const ready_pull_request_endpoint = find_ready_pull_request_endpoint(e.command)
+    if (GH_PR_READY.test(e.command) || opens_ready_pull_request(e.command) || ready_pull_request_endpoint !== undefined) {
+      const pull_request_fingerprint = await compute_pull_request_fingerprint($, e.command, ready_pull_request_endpoint)
       return gate_on_first_attempt(pull_request_fingerprint) ? { deny: REVIEW_PULL_REQUEST_FIRST } : next(e)
     }
     if (!GIT_COMMIT.test(e.command)) return next(e)

@@ -86,3 +86,61 @@ test('gh pr ready --undo is left alone', async ($, on) => {
   const undo_ready = await $.tool.call({ tool: 'Bash', command: 'gh pr ready --undo' })
   expect(undo_ready.deny).toBeUndefined()
 })
+
+const COMMANDS_THAT_MAKE_A_PULL_REQUEST_READY = [
+  'gh pr create --title "Add audience" --body "Not a --draft"',
+  'gh pr create --title "Add; audience" --draft=false',
+  'gh pr create \\\n  --title "Add audience"',
+  'gh api repos/acme/app/pulls -f title="Add audience" -f head=audience -f base=main',
+  'gh api "repos/acme/app/pulls" -X POST --input pull_request.json',
+  'gh api -X POST repos/acme/app/pulls/6/ccr/ready_for_review',
+  "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: \"PR_1\"}) { clientMutationId } }'",
+]
+
+for (const ready_command of COMMANDS_THAT_MAKE_A_PULL_REQUEST_READY) {
+  test(`stopped once, then goes through: ${ready_command}`, async ($, on) => {
+    answer_git_in_fake_repository(on, { current: 'tree_one' })
+    answer_bash_as_ran(on)
+
+    const first_attempt = await $.tool.call({ tool: 'Bash', command: ready_command })
+    expect(first_attempt.deny).toContain('Single source of truth')
+
+    const second_attempt = await $.tool.call({ tool: 'Bash', command: ready_command })
+    expect(second_attempt.deny).toBeUndefined()
+  })
+}
+
+const COMMANDS_THAT_LEAVE_PULL_REQUESTS_ALONE = [
+  'gh pr create --title "Add; audience" --draft',
+  'gh pr create -d -t "Add audience"',
+  'gh api repos/acme/app/pulls -f title="Add audience" -f head=audience -f base=main -F draft=true',
+  "gh api 'repos/acme/app/pulls?state=open'",
+  'gh api repos/acme/app/pulls',
+  'gh api -X GET repos/acme/app/pulls -f state=open',
+  'gh api repos/acme/app/pulls/7/comments -f body="Done"',
+  'gh api -X PUT repos/acme/app/pulls/7/ccr/convert_to_draft',
+]
+
+for (const other_command of COMMANDS_THAT_LEAVE_PULL_REQUESTS_ALONE) {
+  test(`left alone: ${other_command}`, async ($, on) => {
+    answer_git_in_fake_repository(on, { current: 'tree_one' })
+    answer_bash_as_ran(on)
+
+    const other_attempt = await $.tool.call({ tool: 'Bash', command: other_command })
+    expect(other_attempt.deny).toBeUndefined()
+  })
+}
+
+test('gh api is stopped once outside a repository too', async ($, on) => {
+  on('process.run', () => ({
+    value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  answer_bash_as_ran(on)
+
+  const ready_command = 'gh api -X POST repos/acme/app/pulls/6/ccr/ready_for_review'
+  const first_attempt = await $.tool.call({ tool: 'Bash', command: ready_command })
+  expect(first_attempt.deny).toContain('Single source of truth')
+
+  const second_attempt = await $.tool.call({ tool: 'Bash', command: ready_command })
+  expect(second_attempt.deny).toBeUndefined()
+})
